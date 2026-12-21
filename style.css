@@ -386,3 +386,12 @@ button svg {
 .developer strong { font-size: 19px; margin-bottom: 6px; }
 .developer span { font-size: 15px; overflow-wrap: anywhere; user-select: text; }
 #about button { width: 100%; }
+
+#branding{padding:13px;background:#e8f0e9;border-radius:16px}
+.brandrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#brandChoose{display:block;cursor:pointer;font-weight:650;padding:12px;background:white;border:1px solid #bdd4ca;border-radius:12px}
+#brandHint{display:block;margin-top:8px;color:#355651}
+.stage{position:relative}
+.badge{position:absolute;right:2%;top:3%;max-width:17%;max-height:11%;pointer-events:none}
+#waiting .line{background:#dcf2e7;padding:10px;border-radius:13px}
+#waiting button:first-child{margin-inline-start:auto;background:#103938;color:white}

@@ -103,7 +103,66 @@ $("joinForm").onsubmit = (e) => {
     return msg(t("12 अक्षर वाला कोड डालें", "Enter a 12-character code"));
   setup("guest");
 };
+let logo=null, logoBusy=false, bell=null;
+function displayLogo(){
+  $("brandChoose").textContent=logo?t("लोगो बदलें","Change logo"):t("＋ ब्रांड लोगो अपलोड करें","＋ Upload brand logo");
+  $("removeLogo").textContent=t("हटाएँ","Remove");
+  $("removeLogo").hidden=!logo;
+  $("brandHint").textContent="PNG · JPG · WebP · 5 MB — "+t("इस डिवाइस की संयुक्त या सोलो रिकॉर्डिंग पर।","On this device’s full-call or solo recording.");
+  for(const id of ["previewLogo","roomLogo"]){
+    $(id).hidden=!logo;
+    if(logo)$(id).src=logo.toDataURL();else $(id).removeAttribute("src");
+  }
+}
+$("removeLogo").onclick=()=>{logo=null;displayLogo()};
+$("logoFile").onchange=async e=>{
+  let file=e.target.files[0];e.target.value="";
+  if(!file||logoBusy)return;
+  logoBusy=true;
+  const url=URL.createObjectURL(file);
+  try{
+    if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>5242880)throw Error();
+    const img=new Image();img.src=url;await img.decode();
+    const k=Math.min(1,480/img.naturalWidth,180/img.naturalHeight);
+    const c=document.createElement("canvas");
+    c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    logo=c;displayLogo();
+  }catch{msg(t("मान्य PNG, JPG या WebP चुनें (5 MB तक)","Choose PNG, JPG or WebP up to 5 MB"))}
+  finally{URL.revokeObjectURL(url);logoBusy=false}
+};
+function armBell(){
+  try{
+    bell=new AudioContext();
+    bell.resume().catch(()=>{});
+    const silent=bell.createBufferSource();
+    silent.buffer=bell.createBuffer(1,1,bell.sampleRate);
+    silent.connect(bell.destination);silent.start();
+  }catch{}
+}
+async function guestBell(){
+  const ctx=bell;
+  if(!ctx)return;
+  try{
+    if(ctx.state==="suspended")await ctx.resume();
+    if(ctx!==bell)return;
+    for(const [offset,hz] of [[0,659],[.19,880]]){
+      const at=ctx.currentTime+offset,osc=ctx.createOscillator(),gain=ctx.createGain();
+      osc.frequency.value=hz;
+      gain.gain.setValueAtTime(.0001,at);
+      gain.gain.exponentialRampToValueAtTime(.16,at+.018);
+      gain.gain.exponentialRampToValueAtTime(.0001,at+.39);
+      osc.connect(gain).connect(ctx.destination);osc.start(at);osc.stop(at+.4);
+    }
+  }catch{}
+}
+function updateOverlay(){
+  $("roomLogo").hidden=!logo||$("source").selectedIndex!==1;
+}
+$("source").onchange=updateOverlay;
+
 function setup(kind) {
+  displayLogo();
   mode = kind;
   screen("setup");
   $("agree").checked = false;
@@ -289,6 +348,7 @@ function incoming(d) {
   let row = el("div", $("waiting"), name);
   row.className = "line";
   pending.set(id, d);
+  guestBell();
   const clear = () => {
     row.remove();
     pending.delete(id);
@@ -416,6 +476,7 @@ function network() {
   });
 }
 $("go").onclick = () => {
+  if(logoBusy)return msg(t("लोगो लोड हो रहा है","Loading logo"));
   const name = $("nickname").value.trim();
   if (!name) return msg(w[6]);
   if (mode !== "solo" && !$("agree").checked) return msg(w[7]);
@@ -425,6 +486,7 @@ $("go").onclick = () => {
   $("preview").srcObject = null;
   session++;
   screen("room");
+  if(mode==="host")armBell();
   $("tiles").replaceChildren();
   $("waiting").replaceChildren();
   if (mode === "host") roomCode = randomID();
@@ -446,13 +508,16 @@ $("go").onclick = () => {
   paint($("record"), "circle", w[8]);
   $("record").classList.remove("on");
   $("source").hidden = mode === "solo";
-  $("source").selectedIndex = 0;
+  const mixedDefault=mode!=="solo"||!!(logo&&stream.getVideoTracks().length);
+  $("source").selectedIndex = mixedDefault?1:0;
+  updateOverlay();
   $("source").options[0].textContent = t(
     "सिर्फ मेरा कैमरा / माइक",
     "My camera / mic only",
   );
-  $("source").options[1].textContent = t("पूरी कॉल · 720p", "Full call · 720p");
+  $("source").options[1].textContent = t("पूरी कॉल · साथ-साथ · 720p", "Full call · Side by side · 720p");
   $("source").options[1].disabled = !HTMLCanvasElement.prototype.captureStream;
+  if(mixedDefault&&!HTMLCanvasElement.prototype.captureStream)$("source").hidden=false;
   status(t("केवल आपकी अपनी रिकॉर्डिंग", "Your track only"));
   if (mode !== "solo") network();
   else startRec();
@@ -531,8 +596,10 @@ function composite() {
     audio = new AudioContext(),
     bus = audio.createMediaStreamDestination();
   const inputs = new Map();
+  const brand=logo;
   function draw() {
-    const tiles = [...$("tiles").children],
+    const hostId=mode==="guest"?hostLink?.peer:mine.id;
+    const tiles = [...$("tiles").children].sort((a,b)=>Number(b.id===hostId)-Number(a.id===hostId)),
       cols = tiles.length === 1 ? 1 : 2,
       rows = tiles.length > 2 ? 2 : 1;
     const width = 1280 / cols,
@@ -572,6 +639,12 @@ function composite() {
       ctx.fillStyle = "white";
       ctx.fillText(name, x + 28, y + height - 26, width - 56);
     });
+    if(brand){
+      const k=Math.min(208/brand.width,76/brand.height);
+      ctx.save();ctx.shadowColor="#0006";ctx.shadowBlur=5;
+      ctx.drawImage(brand,1280-22-brand.width*k,20,brand.width*k,brand.height*k);
+      ctx.restore();
+    }
   }
   const mixed = canvas.captureStream(24);
   mixed.addTrack(bus.stream.getAudioTracks()[0]);
@@ -590,6 +663,13 @@ function composite() {
 async function startRec() {
   let mix;
   if (rec) return;
+  if($("source").selectedIndex===1){
+    if(!HTMLCanvasElement.prototype.captureStream)return msg(t("इस डिवाइस में संयुक्त रिकॉर्डिंग उपलब्ध नहीं है। दूसरा ब्राउज़र आज़माएँ।","Full recording unavailable. Try another browser."));
+    const others=[...document.querySelectorAll("#tiles video")].filter(v=>v.srcObject!==stream);
+    if(mode!=="solo"&&!others.some(v=>v.srcObject?.getVideoTracks().length?v.readyState>=2&&v.videoWidth>0&&!v.paused:v.srcObject?.getAudioTracks().some(tr=>tr.readyState==="live"))){
+      return msg(t("पहले मेहमान को जोड़ें और उनकी फ़ीड आने दें।","Wait for your guest’s feed before recording."));
+    }
+  }
   $("record").disabled = true;
   $("leave").disabled = true;
   try {
@@ -684,6 +764,7 @@ async function leave() {
   session++;
   lock?.release();
   lock = null;
+  bell?.close().catch(()=>{});bell=null;
   hostLink = null;
   links.clear();
   pending.clear();

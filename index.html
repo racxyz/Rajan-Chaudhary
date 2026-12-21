@@ -8,15 +8,16 @@
 <button id=solo class=card data-icon=mic></button>
 <div class=line><h2 id=listTitle></h2><span id=count></span></div><div id=files></div>
 </section>
-<section id=setup hidden><button id=back data-icon=arrow-left></button><h2 id=pre></h2><div class=frame><video muted playsinline autoplay id=preview></video><span id=res></span></div><meter id=level min=0 max=1 value=0></meter>
+<section id=setup hidden><button id=back data-icon=arrow-left></button><h2 id=pre></h2><div class=frame><video muted playsinline autoplay id=preview></video><img id=previewLogo class=badge hidden alt=""><span id=res></span></div><meter id=level min=0 max=1 value=0></meter>
 <input id=nickname maxlength=32 autocomplete=off><div class=line><select id=quality><option value=1080>Full HD · 1080p</option><option value=720>HD · 720p</option><option value=2160>4K · 2160p</option><option value=0>Audio</option></select><button id=flip data-icon=switch-camera></button></div>
+<div id=branding><div class=brandrow><label for=logoFile id=brandChoose></label><input hidden type=file id=logoFile accept="image/png,image/jpeg,image/webp"><button id=removeLogo hidden></button></div><small id=brandHint></small></div>
 <p id=privacy></p><label><input type=checkbox id=agree><span id=consent></span></label><button id=go class=dark data-icon=arrow-right></button></section>
-<section id=room hidden><div class=line><button id=invite data-icon=copy></button><span id=clock>00:00</span></div><p id=status></p><div id=waiting></div><div id=tiles></div>
+<section id=room hidden><div class=line><button id=invite data-icon=copy></button><span id=clock>00:00</span></div><p id=status></p><div id=waiting aria-live=polite></div><div class=stage><div id=tiles></div><img class=badge id=roomLogo hidden alt=""></div>
 <div class=controls><button id=mic data-icon=mic></button><button id=cam data-icon=video></button><button id=mark data-icon=bookmark></button><button id=leave data-icon=phone-off></button></div>
 <select id=source><option></option><option></option></select><button id=record data-icon=circle></button>
 <details><summary id=notesLabel></summary><textarea id=notes rows=5></textarea></details>
 </section>
-<footer>Samvaad Studio &nbsp;·&nbsp; β 0.2</footer>
+<footer>Samvaad Studio &nbsp;·&nbsp; β 0.3</footer>
 </main><dialog id=about lang="en" dir="ltr" translate="no" aria-labelledby="aboutTitle"><h2 id="aboutTitle">Samvaad Studio</h2>
 <div class="developer" lang="en" dir="ltr" translate="no">
 <small>Developer</small><strong>Rajan Chaudhary</strong>

@@ -1,4 +1,4 @@
-const cache = "samvaad-v3";
+const cache = "samvaad-v4";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
