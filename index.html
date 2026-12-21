@@ -1,0 +1,25 @@
+<!doctype html><html lang=hi><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Samvaad Studio</title><meta name=theme-color content="#f6f6ef"><link rel=manifest href="app.webmanifest"><link rel=apple-touch-icon href="icon.png"><link rel=stylesheet href="style.css">
+<body><main>
+<header><div class=brand><img src="icon.png" width=43 height=43><div>Samvaad<small>S T U D I O</small></div></div><button id=lang data-icon=languages></button><button id=info data-icon=info></button></header>
+<section id=languages hidden><div class=wave></div><h1>अपनी भाषा चुनें</h1><p>Choose your language</p><div id=choices></div></section>
+<section id=home hidden>
+<div class=hero><div class=wave></div><div class=eyebrow>● &nbsp; SAMVAAD &nbsp; / &nbsp; 01</div><h1 id=title></h1><button id=start data-icon=video></button></div>
+<div class=card><h2 id=joinTitle></h2><form id=joinForm><input id=code maxlength=16 required placeholder="XXXX-XXXX-XXXX" autocapitalize=characters autocomplete=off><button class=dark data-icon=arrow-right id=join></button></form></div>
+<button id=solo class=card data-icon=mic></button>
+<div class=line><h2 id=listTitle></h2><span id=count></span></div><div id=files></div>
+</section>
+<section id=setup hidden><button id=back data-icon=arrow-left></button><h2 id=pre></h2><div class=frame><video muted playsinline autoplay id=preview></video><span id=res></span></div><meter id=level min=0 max=1 value=0></meter>
+<input id=nickname maxlength=32 autocomplete=off><div class=line><select id=quality><option value=1080>Full HD · 1080p</option><option value=720>HD · 720p</option><option value=2160>4K · 2160p</option><option value=0>Audio</option></select><button id=flip data-icon=switch-camera></button></div>
+<p id=privacy></p><label><input type=checkbox id=agree><span id=consent></span></label><button id=go class=dark data-icon=arrow-right></button></section>
+<section id=room hidden><div class=line><button id=invite data-icon=copy></button><span id=clock>00:00</span></div><p id=status></p><div id=waiting></div><div id=tiles></div>
+<div class=controls><button id=mic data-icon=mic></button><button id=cam data-icon=video></button><button id=mark data-icon=bookmark></button><button id=leave data-icon=phone-off></button></div>
+<select id=source><option></option><option></option></select><button id=record data-icon=circle></button>
+<details><summary id=notesLabel></summary><textarea id=notes rows=5></textarea></details>
+</section>
+<footer>Samvaad Studio &nbsp;·&nbsp; β 0.2</footer>
+</main><dialog id=about lang="en" dir="ltr" translate="no" aria-labelledby="aboutTitle"><h2 id="aboutTitle">Samvaad Studio</h2>
+<div class="developer" lang="en" dir="ltr" translate="no">
+<small>Developer</small><strong>Rajan Chaudhary</strong>
+<small>Contact</small><span>rajanchaudhary371@gmail.com</span>
+</div><p>PeerJS Cloud · Google STUN · P2P<br>4 participants maximum · No TURN<br>Local storage · No cloud backup</p><form method=dialog><button class=dark>OK</button></form></dialog>
+<div id=toast hidden role=status></div><script src="peer.js"></script><script src="icons.js"></script><script src="words.js"></script><script src="app.js"></script></body></html>
