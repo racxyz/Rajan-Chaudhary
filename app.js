@@ -485,7 +485,7 @@ $("go").onclick = () => {
   ac = null;
   $("preview").srcObject = null;
   session++;
-  screen("room");
+  screen("room");$("sound").textContent="";
   if(mode==="host")armBell();
   $("tiles").replaceChildren();
   $("waiting").replaceChildren();
@@ -581,8 +581,7 @@ function signal(on) {
   $("source").disabled = on;
   mine.rec = on;
   showRec(mine.id, on);
-  if (mode === "host") broadcast();
-  if (hostLink?.open) hostLink.send({ rec: on });
+  try{if(mode==="host")broadcast();if(hostLink?.open)hostLink.send({rec:on})}catch{}
   $("record").classList.toggle("on", on);
   paint($("record"), on ? "square" : "circle", on ? w[9] : w[8]);
   $("mark").disabled = !on;
@@ -618,7 +617,7 @@ function composite() {
         y = Math.floor(i / cols) * height;
       if (s?.getAudioTracks().length && !inputs.has(s)) {
         let node = audio.createMediaStreamSource(s);
-        node.connect(bus);
+        node.connect(analyser);
         inputs.set(s, node);
       }
       if (v.readyState >= 2 && v.videoWidth) {
@@ -648,11 +647,26 @@ function composite() {
   }
   const mixed = canvas.captureStream(24);
   mixed.addTrack(bus.stream.getAudioTracks()[0]);
-  audio.resume();
+  const analyser=audio.createAnalyser();
+  analyser.fftSize=2048;
+  const samples=new Float32Array(analyser.fftSize);
+  const silent=audio.createGain();silent.gain.value=0;
+  analyser.connect(bus);
+  analyser.connect(silent).connect(audio.destination);
+  const running=audio.resume();
   draw();
   const timer = setInterval(draw, 1000 / 24);
   return {
-    stream: mixed,
+    stream: mixed,context:audio,
+    async ready(){
+      await Promise.race([running,new Promise((_,reject)=>setTimeout(()=>reject(Error("Audio suspended")),2500))]);
+      if(audio.state!=="running"||!inputs.size)throw Error("No audio");
+    },
+    level(){
+      analyser.getFloatTimeDomainData(samples);
+      let peak=0;for(const x of samples)peak=Math.max(peak,Math.abs(x));
+      return peak>.0003?peak:0;
+    },
     close() {
       clearInterval(timer);
       audio.close();
@@ -672,93 +686,115 @@ async function startRec() {
   }
   $("record").disabled = true;
   $("leave").disabled = true;
+  $("source").disabled = true;
+  let watch;
   try {
-    if ($("source").selectedIndex === 1) mix = composite();
-    let source = mix?.stream || stream;
-    let video = source.getVideoTracks().length,
-      kind = video ? "video" : "audio";
-    let mime = [kind + "/webm", kind + "/mp4"].find((x) =>
-      MediaRecorder.isTypeSupported(x),
-    );
-    let r = new MediaRecorder(source, mime ? { mimeType: mime } : {}),
-      clip = {
-        id: Date.now(),
-        name: mine.name + (mix ? " · 720p Mix" : ""),
-        mime: r.mimeType,
-        notes: "",
-        duration: 0,
+    if ($("source").selectedIndex === 1) {
+      mix = composite();
+      await mix.ready();
+    }
+    const source = mix?.stream || stream;
+    const video = source.getVideoTracks().length>0;
+    const mic=source.getAudioTracks()[0];
+    if(!mic||mic.readyState!=="live")throw Error("Microphone unavailable");
+    const choices=video?['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4']:['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm;codecs=opus','audio/webm'];
+    let r,clip={id:Date.now(),name:mine.name+(mix?" · 720p Mix":""),mime:"",notes:"",duration:0,parts:0,bytes:0,complete:false};
+    let chain=Promise.resolve(),done,failed=false,stopping=false,ending=0;
+    function fail(){
+      failed=true;
+      if(r.state!=="inactive")r.halt();
+    }
+    function connectRecorder(){
+      r.finished=new Promise(resolve=>done=resolve);
+      r.halt=()=>{
+        if(stopping)return;
+        stopping=true;ending=performance.now();
+        $("record").disabled=true;$("leave").disabled=true;
+        $("sound").textContent=t("सेव हो रहा है… स्क्रीन खुली रखें।","Saving… Keep this screen open.");
+        if(r.state!=="inactive")r.stop();
       };
-    let index = 0,
-      chain = Promise.resolve(),
-      done,
-      failed = false;
-    r.finished = new Promise((resolve) => (done = resolve));
-    r.ondataavailable = (e) => {
-      if (!e.data.size) return;
-      const seq = index++;
-      chain = chain
-        .then(async () => {
-          let buf = await e.data.arrayBuffer();
-          clip.mime = e.data.type || r.mimeType;
-          clip.duration = Date.now() - clip.id;
-          clip.notes = $("notes").value;
-          await work("parts", (s) => s.put(buf, [clip.id, seq]));
-          await put(clip);
-        })
-        .catch(() => {
-          failed = true;
-          fault();
-          if (r.state === "recording") r.stop();
-        });
-    };
-    r.onerror = () => {
-      failed = true;
-      fault();
-    };
-    r.onstop = async () => {
-      clearInterval(tick);
-      mix?.close();
-      await chain;
-      clip.notes = $("notes").value;
-      try {
-        await put(clip);
-      } catch {
-        failed = true;
-      }
-      rec = null;
-      signal(false);
-      $("record").disabled = false;
-      if (failed || !index) fault();
-      else msg(t("इस डिवाइस पर सहेजा गया", "Saved on this device"));
-      done();
-    };
-    await put(clip);
-    r.start(2500);
-    rec = r;
-    started = Date.now();
-    $("clock").textContent = "00:00";
-    tick = setInterval(
-      () => ($("clock").textContent = fmt(Date.now() - started)),
-      500,
-    );
-    signal(true);
-  } catch {
-    mix?.close();
-    fault();
+      r.ondataavailable=e=>{
+        if(!e.data.size)return;
+        const duration=Math.round((ending||performance.now())-started);
+        chain=chain.then(async()=>{
+          const buf=await e.data.arrayBuffer();
+          if(clip.writeError)return;
+          const next={...clip,mime:e.data.type||r.mimeType||clip.mime,duration,notes:$("notes").value,bytes:clip.bytes+buf.byteLength,parts:clip.parts+1};
+          const d=await db;
+          await new Promise((resolve,reject)=>{
+            const tx=d.transaction(["clips","parts"],"readwrite");
+            tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+            tx.objectStore("parts").add(buf,[clip.id,clip.parts]);
+            tx.objectStore("clips").put(next,clip.id);
+          });
+          clip=next;
+        }).catch(()=>{clip.writeError=true;fail()});
+      };
+      r.onerror=fail;
+      r.onstop=async()=>{
+        clearInterval(tick);clearInterval(watch);
+        $("record").disabled=true;$("leave").disabled=true;
+        try{
+          await chain;
+          clip.duration=Math.round((ending||performance.now())-started);
+          clip.notes=$("notes").value;
+          clip.complete=!!(stopping&&!failed&&clip.parts&&clip.bytes);
+          if(clip.parts)await put(clip);
+          if(!clip.complete)throw Error();
+          $("sound").textContent=t("रिकॉर्डिंग सुरक्षित है। डाउनलोड से पहले चलाकर देखें।","Recording stored. Preview before exporting.");
+        }catch{
+          $("sound").textContent=t("रिकॉर्डिंग अधूरी हो सकती है। स्टोरेज और माइक जाँचें।","Recording may be incomplete. Check space and mic.");fault()
+        }finally{
+          mix?.close();rec=null;
+          $("record").disabled=false;$("leave").disabled=false;$("source").disabled=false;
+          try{signal(false)}finally{done()}
+        }
+      };
+    }
+    for(const mimeType of [...choices,""]){
+      if(mimeType&&!MediaRecorder.isTypeSupported(mimeType))continue;
+      try{
+        r=new MediaRecorder(source,{...(mimeType?{mimeType}:{}),audioBitsPerSecond:128000});
+        clip.mime=r.mimeType||mimeType;
+        connectRecorder();
+        started=performance.now();
+        r.start(1500);
+        break;
+      }catch{r=null}
+    }
+    if(!r)throw Error("No compatible format");
+    rec=r;
+    $("clock").textContent="00:00";
+    tick=setInterval(()=>$("clock").textContent=fmt(performance.now()-started),500);
+    let lastSound=performance.now();
+    $("sound").textContent=t("ऑडियो जाँच रहे हैं…","Checking audio…");
+    watch=setInterval(()=>{
+      if(stopping)return;
+      if(mic.readyState==="ended"||stream.getAudioTracks()[0]?.readyState==="ended"){fail();return}
+      if(mix?.context.state==="suspended"||mix?.context.state==="interrupted")mix.context.resume().catch(()=>{});
+      const active=mix?mix.level():mic.enabled&&!mic.muted;
+      if(active)lastSound=performance.now();
+      $("sound").textContent=performance.now()-lastSound>4000?t("⚠ आवाज़ नहीं मिल रही। माइक और म्यूट जाँचें।","No sound detected. Check mute and mic."):mix?t("● ऑडियो स्तर  ","● Audio level  ")+"▮".repeat(Math.min(12,Math.round(active*70))):t("● माइक चालू","● Mic on");
+    },250);
+    try{signal(true)}catch{}
+  } catch(e) {
+    mix?.close();$("source").disabled=false;
+    $("sound").textContent=t("रिकॉर्डिंग शुरू नहीं हुई। माइक की अनुमति जाँचकर फिर दबाएँ।","Could not start. Check mic and tap Record again.");
+    console.warn(e.name)
   } finally {
     $("record").disabled = false;
     $("leave").disabled = false;
   }
 }
-async function stopRec() {
-  if (!rec) return;
-  const r = rec;
-  $("record").disabled = true;
-  if (r.state !== "inactive") r.stop();
+async function stopRec(){
+  const r=rec;
+  if(!r)return;
+  r.halt();
   await r.finished;
 }
 $("record").onclick = () => (rec ? stopRec() : startRec());
 async function leave() {
+  if($("leave").disabled)return;
   $("leave").disabled = true;
   await stopRec();
   session++;
@@ -779,61 +815,80 @@ async function leave() {
 }
 $("leave").onclick = leave;
 window.addEventListener("pagehide", () => {
-  if (rec?.state === "recording") rec.stop();
+  if(rec)rec.halt();
   peer?.destroy();
   release();
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
-async function getClip(c) {
-  const parts = await work("parts", (s) => s.getAll(range(c.id)));
-  if (!parts.length) throw Error();
-  return new Blob(parts, { type: c.mime });
+let exporting=false;
+async function getClip(c,progress=()=>{},original=false){
+  const keys=await work("parts",s=>s.getAllKeys(range(c.id)));
+  if(!keys.length||(c.parts!=null&&keys.length!==c.parts)||keys.some((k,i)=>k[1]!==i))throw Error("Missing part");
+  const chunks=[];
+  for(let i=0;i<keys.length;i++){
+    const data=await work("parts",s=>s.get(keys[i]));
+    if(!data?.byteLength)throw Error("Missing data");
+    chunks.push(new Blob([data]));
+    progress(Math.floor(35*(i+1)/keys.length));
+  }
+  const raw=new Blob(chunks,{type:c.mime.split(";")[0]});
+  if(c.bytes!=null&&raw.size!==c.bytes)throw Error("Size mismatch");
+  if(original)return raw;
+  const result=await finalizeInterview(raw,c,secs=>progress(35+Math.min(50,Math.round(50000*secs/Math.max(1,c.duration)))));
+  progress(85);
+  return result;
 }
 function link(blob) {
   const url = URL.createObjectURL(blob);
   urls.push(url);
   return url;
 }
-async function save(c, button) {
-  const ext = c.mime.includes("mp4")
-      ? c.mime.startsWith("audio")
-        ? "m4a"
-        : "mp4"
-      : "webm",
-    name = "Samvaad-" + c.id + "." + ext;
-  button.disabled = true;
-  try {
-    if (window.Native) {
-      if (!Native.begin(name, c.mime.split(";")[0])) throw Error();
-      for (let i = 0; ; i++) {
-        let buf = await work("parts", (s) => s.get([c.id, i]));
-        if (!buf) {
-          if (!i) throw Error();
-          break;
+async function save(c,button,original=false){
+  if(exporting)return;
+  exporting=true;button.disabled=true;
+  const f=button.closest("article"),note=f.querySelector(".exportNote");
+  const progress=p=>note.textContent=t("फाइल तैयार हो रही है… ","Preparing file… ")+p+"%";
+  let opened=false;
+  try{
+    progress(0);
+    const blob=await getClip(c,progress,original);
+    const ext=blob.type.includes("mp4")?blob.type.startsWith("audio")?"m4a":"mp4":"webm";
+    const name="Samvaad-"+c.id+"."+ext;
+    if(window.Native){
+      if(!Native.begin(name,blob.type.split(";")[0]))throw Error("Cannot open file");
+      opened=true;
+      for(let i=0;i<blob.size;i+=1048576){
+        const bytes=new Uint8Array(await blob.slice(i,i+1048576).arrayBuffer());
+        for(let j=0;j<bytes.length;j+=24576){
+          if(!Native.write(btoa(String.fromCharCode(...bytes.subarray(j,j+24576)))))throw Error("Write failed");
         }
-        for (let j = 0; j < buf.byteLength; j += 49152) {
-          let part = new Uint8Array(buf.slice(j, j + 49152));
-          if (!Native.write(btoa(String.fromCharCode(...part)))) throw Error();
-        }
+        progress(85+Math.floor(14*Math.min(blob.size,i+bytes.length)/blob.size));
       }
-      if (!Native.finish()) throw Error();
-      msg("Downloads / " + name);
-    } else {
-      const blob = await getClip(c),
-        a = document.createElement("a");
-      a.href = link(blob);
-      a.download = name;
-      a.click();
+      if(!Native.finish(blob.size))throw Error("Incomplete export");
+      opened=false;note.textContent="✓ Downloads / "+name;
+    }else{
+      const file=new File([blob],name,{type:blob.type}),a=document.createElement("a");
+      a.href=URL.createObjectURL(file);a.download=name;a.textContent=t("डाउनलोड करें","Download");a.target="_blank";a.rel="noopener";
+      note.replaceChildren(a);
+      if(navigator.canShare?.({files:[file]})){
+        const share=el("button",note,t("शेयर / Files में सेव करें","Share / Save to Files"));
+        share.onclick=()=>navigator.share({files:[file],title:name}).catch(()=>{});
+      }
+      if(!/iPhone|iPad|iPod/.test(navigator.userAgent)&&!(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))a.click();
     }
-  } catch {
-    window.Native?.cancel();
-    fault();
-  } finally {
-    button.disabled = false;
-  }
+  }catch(e){
+    console.warn("Export",e.message);
+    if(opened)Native.cancel();
+    note.textContent=t("फ़ाइल सत्यापित नहीं हुई। मूल डेटा सुरक्षित रखा है।","Could not verify file. Original data retained.");
+    if(!original){
+      const raw=el("button",note,t("मूल फ़ाइल निकालें (अधूरी हो सकती है)","Export original (may be incomplete)"));
+      raw.onclick=()=>save(c,raw,true)
+    }
+  }finally{exporting=false;button.disabled=false}
 }
+window.addEventListener("beforeunload",e=>{if(exporting||rec){e.preventDefault();e.returnValue=""}});
 async function files() {
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
@@ -855,25 +910,33 @@ async function files() {
           " · " +
           c.mime.split(";")[0],
       );
+      if(c.complete===false)el("p",f,t("⚠ अधूरी रिकॉर्डिंग","⚠ Incomplete recording"));
       let bar = el("div", f);
       bar.className = "line";
-      btn(bar, "play", async () => {
+      const note=el("p",f);note.className="exportNote";note.setAttribute("role","status");
+      const play=btn(bar, "play", async () => {
+        if(exporting)return;
+        play.disabled=true;
         try {
           let v = f.querySelector("video");
           if (!v) {
-            let blob = await getClip(c);
+            note.textContent=t("वीडियो तैयार हो रहा है…","Preparing playback…");
+            let blob;
+            try{blob=await getClip(c)}catch{blob=await getClip(c,()=>{},true)}
+            note.textContent="";
             v = el("video", f);
-            v.controls = true;
+            v.controls = true;v.muted=false;v.defaultMuted=false;
             v.playsInline = true;
             v.src = link(blob);
           }
           await v.play();
         } catch {
-          fault();
-        }
+          note.textContent=t("चलाने के लिए वीडियो पर टैप करें।","Tap the video to play.");
+        }finally{play.disabled=false}
       });
       const b = btn(bar, "download", () => save(c, b), w[11]);
       btn(bar, "trash-2", async () => {
+        if(exporting)return;
         if (!confirm(t("रिकॉर्डिंग मिटाएँ?", "Delete recording?"))) return;
         await work("parts", (s) => s.delete(range(c.id)));
         await work("clips", (s) => s.delete(c.id));
